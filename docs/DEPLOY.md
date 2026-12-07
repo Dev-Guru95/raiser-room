@@ -20,6 +20,12 @@ Every other capability works. Those three say so on their own pages, in a
 sentence, rather than as a broken button — so the product can be evaluated
 before any vendor account exists.
 
+The Seed skills on **12 Raise** are the one capability that is not a vendor and
+still has to be present on the host: they need a Python 3 interpreter. The image
+installs one, so with `docker compose up -d` they work immediately. Run the
+product outside the image without Python and that section says so in a sentence
+too, and nothing else changes.
+
 ---
 
 ## What has to be true before it serves real customers
@@ -29,7 +35,7 @@ before any vendor account exists.
 | `STORAGE_SECRET` set and kept | Signs every upload and download link. Changing it invalidates every link currently in flight, including ones counterparties are holding. Generate once, store in your secret manager, do not rotate casually. |
 | `BASE_URL` set | Share links and account email need absolute URLs. Without it links are relative, which works in a browser and does not work in an email. |
 | TLS in front, `TRUST_PROXY=1` | The session cookie is marked `Secure` in production, so without TLS nobody can sign in. See the proxy note below — the flag is not cosmetic. |
-| `/data` on a real volume with backups | It holds the database and every uploaded file. |
+| `/data` on a real volume with backups | It holds the database, every uploaded file, and every raise workspace. |
 | `NODE_ENV=production` | Turns on the `Secure` cookie flag and HSTS, and refuses to load the worked example. |
 
 ### The proxy flag, specifically
@@ -49,10 +55,15 @@ identical whether your load balancer wrote it or the caller did.
 
 ---
 
-## The three things that are not wired
+## The five things that are not wired
 
-All three are in `server.mjs`, at the top, each with its contract written beside
+All five are in `server.mjs`, at the top, each with its contract written beside
 it. That is the only file to edit. Do not scatter vendor names through `src/`.
+
+The first four are vendors: an account to open and a key to paste. The fifth,
+the Seed runner, is neither — it is found on the host rather than configured.
+Any of them left null costs you that one capability, said in a sentence on the
+pages that use it, and nothing else.
 
 ### 1. A model provider — for the advisor and machine-drafted translations
 
@@ -106,20 +117,87 @@ a real one.
 
 ### 4. An email provider
 
-Nothing in the product sends mail yet. Invites are links you copy. When you wire
-one, the addresses it needs are already recorded and the privacy policy already
-names an email provider as a sub-processor — fill in the name.
+The adapter is written and wired. Set `EMAIL_SERVER_TOKEN` and `EMAIL_FROM` in
+`.env` and the product sends password-reset links; leave the token unset and the
+emailer stays null, which the reset page says plainly rather than accepting a
+request it cannot act on.
+
+Two things still have to happen at the provider, and neither is code:
+
+* **Verify the sender.** `EMAIL_FROM` must be a confirmed sender signature, or
+  an address at a domain whose DKIM and Return-Path records are published.
+  Until then every send is refused — the adapter reports that as
+  `sender_unverified` and names the address, so it is not mistaken for a bad
+  recipient.
+* **Publish SPF, DKIM and DMARC** for `raiseroom.app`. Mail sent before these
+  exist is mail that arrives in a spam folder, and reputation is slow to repair.
+
+The privacy policy names an email provider as a sub-processor — fill in the
+name.
+
+### 5. The Seed runner — not a vendor, and detected rather than configured
+
+The eleven skills behind **12 Raise** are Python programs, vendored unchanged
+from `Jakeschincariol/seed-skill` and living in `.claude/skills/`. The fifth
+socket in `server.mjs` is the only one that is **found** rather than set: there
+is no key to paste, so `findPython()` probes for an interpreter at boot and the
+socket is null if there is not one.
+
+You can read which happened from the startup log. The workspace path is always
+printed; the interpreter is named after it only when one was found:
+
+```
+  seed      /data/seed — python3 3.11       ← the skills run
+  seed      /data/seed                        ← they do not
+  not wired the Seed runner (no Python on this host, …)
+```
+
+Either way the workspace is readable: files already in it still list and
+download. It is running a skill that needs the interpreter.
+
+Three things to know:
+
+* **The image has it.** `python3-minimal`, one apt layer, about 20 MB. Nothing
+  to pip install — the eleven tools import only the standard library, which is
+  the reason this product still has zero npm dependencies and no wheel to build.
+  Take the apt layer out and you have the old image back.
+* **`SEED_DIR`, default `/data/seed`.** One directory per organisation. A
+  deployment on more than one box needs it **shared between them**, because a
+  founder whose workspace is on the other machine finds an empty one — see the
+  note under Postgres, which is the same conversation.
+* **`SEC_USER_AGENT`, optional and not a credential.** A name and a working
+  email address, which EDGAR requires of every automated caller. It reaches
+  only the investor finder's Form D search; the other ten skills never see it,
+  and nor does any other part of the application. Unset, that one command says
+  what is missing. For a deployment serving several companies the better answer
+  is for each founder to set `sec_user_agent` in their own workspace's
+  `config.json`, so the address that reaches the SEC is theirs.
+
+**What never leaves this product.** The Closer drafts investor email and
+RaiseRoom will not send it. That is deliberate and tested: outreach has to leave
+from the founder's own address, and the privacy policy says the email provider
+never holds a counterparty's name. Approving a batch marks the drafts approved
+and hands them back; a test asserts the emailer is handed in and left untouched.
+Do not wire sending here.
+
+**What the tools talk to.** Public endpoints only, and only when a founder runs
+the command: the App Store search and review feeds, and SEC EDGAR. Each is
+documented in `.claude/skills/README.md`. No API keys, no paid services, and
+nothing from `.env` reaches a child process — `src/seedkit/python.js` strips
+every withheld and secret-looking variable before the interpreter starts, and a
+test plants a credential in the environment to prove it.
 
 ---
 
 ## Backups
 
-The whole of a customer's state is `/data`. Two files matter and they must be
-backed up **together and consistently**.
+The whole of a customer's state is `/data`. Three things matter, and the first
+two must be backed up **together and consistently**.
 
-**Use the command.** `tools/backup.mjs` does both halves in the order that makes
-the gap between them harmless, verifies the snapshot it just took, and enforces
-the 35-day retention the addendum promises. `tools/restore.mjs` puts one back and
+**Use the command.** `tools/backup.mjs` does the database and the objects in the
+order that makes the gap between them harmless, takes the raise workspaces last,
+verifies the snapshot it just took, and enforces the 35-day retention the
+addendum promises. `tools/restore.mjs` puts one back and
 refuses to overwrite a database that is already there. `deploy/README.md`
 installs the nightly timer; `test/backup.test.js` is why they can be trusted.
 
@@ -140,11 +218,14 @@ docker compose exec app node -e "
   db.exec(\"VACUUM INTO '/data/backup.db'\");
   db.close();
 "
-# then ship /data/backup.db and /data/objects off the box
+# then ship /data/backup.db, /data/objects and /data/seed off the box
 ```
 
 Copying a live SQLite file with `cp` can capture a torn write. `VACUUM INTO`
-cannot.
+cannot. `/data/seed` is ordinary files and `cp` is fine for it — nothing in the
+database points into it, so there is no ordering to get wrong. It is still
+worth having: a company's model, plan, deck, investor list and conversation
+history live nowhere else.
 
 **Test the restore.** The privacy policy says backups are tested; that sentence
 is only true if somebody does it.
@@ -197,7 +278,7 @@ makes:
 * 443 call sites await,
 * 161 synchronous service functions async,
 * every route that calls them async,
-* every one of 950 tests that calls them async.
+* every one of 1047 tests that calls them async.
 
 That is a week of mechanical work with a long tail of subtle bugs, and it also
 adds the product's first runtime dependency. It should be planned as a project,
@@ -216,6 +297,12 @@ Two things force it, and you will know when:
    writing it over a network filesystem corrupt it. The rate limiter is also
    per process, so two instances give an attacker twice the budget.
 2. **Point-in-time restore.** If "restore to last night" is not good enough.
+
+Moving to Postgres does not on its own make a second instance safe, because the
+raise workspaces are files: `SEED_DIR` has to be shared storage, or a founder
+served by the other box finds an empty workspace. Said here rather than left to
+be discovered, since the two changes get planned together and only one of them
+is obvious.
 
 ### What to do instead, for now
 

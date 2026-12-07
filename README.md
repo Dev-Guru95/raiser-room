@@ -4,7 +4,7 @@
 each step is runnable when you reach it.**
 
 RaiseRoom is a capital-readiness application for companies preparing to raise
-$1m–$25m or to sell. It is complete as software: 950 tests pass, every page
+$1m–$25m or to sell. It is complete as software: 1047 tests pass, every page
 renders, and the whole product works today against a local database and local
 file storage.
 
@@ -44,6 +44,8 @@ Two companion files:
 * **`docs/DEPLOY.md`** — operational detail. Part 3 and Part 4 point into it.
 * **`docs/PRODUCT.md`** — what the product is, every invariant, and where each
   one is proved. Reference, not reading.
+* **`.claude/skills/README.md`** — the eleven Seed skills: what they are, where
+  they came from, and the one rule about them (they are vendored unchanged).
 
 ---
 
@@ -58,6 +60,12 @@ better than any document.**
   install, no database server, no build step — the product has **zero runtime
   dependencies**.
 * **Docker** with Compose, for Part 3 only.
+* **Python 3.8 or later**, optional, and only for the eleven Seed skills behind
+  `/org/:org/raise`. `python3 --version`. Nothing to install beyond the
+  interpreter: the eleven tools import only the standard library. Without it
+  those pages say so in a sentence and nothing else in the product changes.
+  On Windows, note that a `python3` which is the install-manager shim still
+  counts — `src/seedkit/python.js` checks that it can actually start.
 
 ### 1.2 — Run the test suite (5 min)
 
@@ -65,9 +73,10 @@ better than any document.**
 npm test
 ```
 
-Expect `950 tests, 950 pass`. It takes about 45 seconds and touches no network.
-(It was 858 at handover; the rest cover email, password reset, the legal pages,
-the three vendor adapters, and the backup and restore commands added since.)
+Expect `1047 tests, 1047 pass`. It takes about 35 seconds and touches no
+network. (It was 858 at handover; the rest cover email, password reset, the
+legal pages, the vendor adapters, the backup and restore commands, and the
+eleven Seed skills on **12 Raise**, all added since.)
 
 If this does not pass on a clean checkout, stop and say so — everything below
 assumes a green tree.
@@ -87,7 +96,7 @@ and the documents it generated. Open <http://localhost:8080>.
 
 ### 1.4 — Click through it (1 h)
 
-Follow the index rail 00 → 12 in order. It is the product's argument in
+Follow the index rail 00 → 13 in order. It is the product's argument in
 sequence. Specifically, look at:
 
 * **05 Figures** — every number has a source and a provenance. This is the
@@ -99,7 +108,13 @@ sequence. Specifically, look at:
   cannot disagree.
 * **09 Sharing** — open the counterparty link in a private window. That is what
   an investor sees.
-* **12c Who can see this company** — including what the product records about
+* **12 Raise** — the eleven Seed skills, in the six stages of a raise. Run one
+  and read what it wrote. Two things to notice: a tool that will not answer says
+  so in its own words rather than guessing, and `Figures → the fact store` offers
+  only the numbers that were computed or sourced, holding back every figure the
+  market sizer marked as an assumption. This section is also the only one that
+  is allowed to be missing: with no Python on the host it says so in a sentence.
+* **13c Who can see this company** — including what the product records about
   its own usage, and the switch that turns it off.
 
 Every page of a seeded organisation carries the illustrative-example notice,
@@ -389,7 +404,7 @@ RaiseRoom site only.
 ### 5.4 — A full QA pass (6–8 h)
 
 ```bash
-npm test                    # 950 tests, ~45 s
+npm test                    # 1047 tests, ~35 s
 node tools/mutate.mjs       # all 279 mutations, 2–3 h, nothing else running
 node tools/proof-web.mjs    # screenshots every page at two widths
 node tools/verify-demo.mjs  # drives a running deployment over HTTP from outside
@@ -441,7 +456,8 @@ conversation, not a commit.
 | Auto-confirmation of extracted figures | Confidence gates nothing. A figure becomes usable only when a person confirms it, which is the whole provenance claim. |
 | AI-written numbers | `Fact.source` has no `AI_GENERATED` value. The advisor proposes structure, never figures. |
 | Locking out an expired account | Read-only with a full export, forever. Holding a company's diligence file to collect an invoice is not a thing this product does. |
-| A dependency tree | Zero runtime dependencies. Every one added is a supply-chain surface in a product holding companies' financial records. |
+| A dependency tree | Zero runtime **npm** dependencies, still. The one thing outside Node is an optional Python 3 for the eleven Seed skills, which are standard-library only — no pip, no wheel, no C extension. Without it that one section says so and the rest of the product does not notice. |
+| Sending investor outreach | The Closer drafts and this product will not send. Outreach has to leave from the founder's own address, and the privacy policy says the email provider never holds a counterparty's name. See `OUTREACH_RULES.SENDING_IS_NOT_HERE`. |
 
 ---
 
@@ -464,13 +480,19 @@ src/advisor/            Advisor contract + a deterministic fake.
 src/billing/            Billing contract + a deterministic fake.
 src/translate/          Translation contract + a deterministic fake.
 src/render/             Document rendering: blocks, charts, theme.
+src/seedkit/            The Seed runner contract, the Python runner, a fake,
+                        and the per-organisation workspace on disk.
+.claude/skills/         The eleven Seed skills, vendored unchanged from
+                        Jakeschincariol/seed-skill (MIT). Do not edit them;
+                        read .claude/skills/README.md first.
 
-test/                   950 tests. Run with `npm test`.
+test/                   1047 tests. Run with `npm test`.
 tools/mutate.mjs        279 mutations. The final check before handover.
 tools/proof-web.mjs     Screenshots every page. Finds what assertions cannot.
 tools/usage.mjs         The operational analytics report.
 tools/watch.mjs         The monitoring probe: /health, degraded storage, disk.
-tools/backup.mjs        Nightly backup: VACUUM INTO, then the objects. Verified.
+tools/backup.mjs        Nightly backup: VACUUM INTO, the objects, then the
+                        raise workspaces. Verified.
 tools/restore.mjs       Puts one back, and refuses to overwrite without --force.
 tools/render.mjs        HTML → PDF. Not wired into the app yet.
 

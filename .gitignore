@@ -4,3 +4,44 @@ tools/.mutate-inflight.json
 # documents that go with it. Both are rebuilt by DEMO_SEED=1 on an empty
 # database, and a 5 MB worked example in git is 5 MB in every clone forever.
 var/
+
+# Vendor credentials. The repository is public: the email server token, the
+# billing key and its webhook secret, and the model provider's key all live in
+# `.env`, and exactly one of them reaching a commit is a rotation and an
+# incident. `.env.example` is the tracked one and holds no values.
+.env
+.env.*
+!.env.example
+
+# The owner's go-live brief. Internal commercial reasoning, handed over by
+# email, not part of the source and not for a public repository.
+GO-LIVE-BRIEF.md
+
+# Python bytecode, in case a Seed tool is ever run without -I or with
+# PYTHONDONTWRITEBYTECODE unset. `src/seedkit/python.js` sets both, so this
+# should never fire from the application — but the eleven skills are also run
+# directly in Claude Code, from `.claude/skills`, where nothing sets either.
+# A __pycache__ inside vendored code is a diff nobody made.
+__pycache__/
+*.pyc
+
+# Filled-in deployment environment. `deploy/fill-in/` is where the real values
+# for a host are assembled, and the files are named `app.env`, `alert.env`,
+# `litestream.env` — none of which match the `.env` / `.env.*` rules above.
+# They hold the storage secret, the email token, the model key and the object
+# storage access keys. A directory called "fill-in" is one somebody fills in.
+deploy/fill-in/
+
+# The four legal documents. Kept outside this repository on purpose — see
+# src/web/legal.js and test/helpers.js, which say so and build fixtures
+# instead. `docs/legal/README.md` stays tracked; the documents do not.
+docs/legal/published/
+
+# Generated output. `tools/inkcheck` and friends write here; the files embed
+# whole font files as base64 and are rebuilt by the command that made them.
+out/
+
+# Left by the Windows Python install manager when a tool is probed with this
+# directory as the working directory. Not ours, and not part of the vendored
+# toolkit.
+Python/

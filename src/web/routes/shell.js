@@ -79,7 +79,8 @@ const backLink = (orgId, section) =>
 const sectionPath = (section) => ({
   assessment: 'readiness', gaps: 'gaps', room: 'room', documents: 'documents',
   facts: 'facts', writing: 'writing', artifacts: 'artifacts', cadence: 'cadence',
-  sharing: 'sharing', advisor: 'advisor', valuation: 'valuation', settings: 'settings',
+  sharing: 'sharing', advisor: 'advisor', valuation: 'valuation', raise: 'raise',
+  settings: 'settings',
 }[section] ?? '');
 
 /**

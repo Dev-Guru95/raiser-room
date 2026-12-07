@@ -28,6 +28,7 @@ import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync, statSync,
+  rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -64,10 +65,11 @@ function run(script, args) {
  * A `/data` directory with something in it worth losing: one organisation, one
  * document row, and the bytes that document refers to.
  */
-function liveData({ objectCount = 3 } = {}) {
+function liveData({ objectCount = 3, raises = 0 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'raiseroom-live-'));
   const databaseFile = join(root, 'raiseroom.db');
   const objectsDir = join(root, 'objects');
+  const seedDir = join(root, 'seed');
   mkdirSync(objectsDir, { recursive: true });
 
   const db = openDatabase({ file: databaseFile, schemaPath: SCHEMA_PATH });
@@ -77,9 +79,20 @@ function liveData({ objectCount = 3 } = {}) {
     mkdirSync(join(objectsDir, dirname(key)), { recursive: true });
     writeFileSync(join(objectsDir, key), `<p>document ${i}</p>`);
   }
+  // Raise workspaces, which no database row points into: the workspace is its
+  // own record and the application finds one by organisation id. That is why
+  // they need their own count in a backup — nothing else would notice they had
+  // gone.
+  for (let i = 0; i < raises; i += 1) {
+    const dir = join(seedDir, `org-${i}`);
+    mkdirSync(join(dir, 'outreach'), { recursive: true });
+    writeFileSync(join(dir, 'model.json'), '{"summary":{"revenue_y1":467400}}');
+    writeFileSync(join(dir, 'outreach', 'maya.eml'), 'From: founder@example.com\r\n');
+  }
+
   db.raw.close();
 
-  return { root, databaseFile, objectsDir, orgId: org.id };
+  return { root, databaseFile, objectsDir, seedDir, orgId: org.id };
 }
 
 const countFiles = (dir) => (existsSync(dir)
@@ -338,4 +351,88 @@ test('every backup lands in its own directory, so one night cannot overwrite ano
   assert.notEqual(first.json.set, second.json.set);
   assert.equal(readdirSync(dest, { withFileTypes: true }).filter((e) => e.isDirectory()).length, 2);
   assert.ok(statSync(join(first.json.set, 'raiseroom.db')).size > 0);
+});
+
+// ──────────────────────────────────── the raise workspaces ──
+
+test('a backup captures the raise workspaces, which nothing in the database refers to', () => {
+  const live = liveData({ objectCount: 2, raises: 2 });
+  const dest = mkdtempSync(join(tmpdir(), 'raiseroom-dest-'));
+
+  const out = run(BACKUP, [
+    '--database', live.databaseFile, '--objects', live.objectsDir,
+    '--seed', live.seedDir, '--dest', dest,
+  ]);
+
+  assert.equal(out.code, 0, out.stderr);
+  // Two files per workspace, two workspaces. The count matters for the same
+  // reason the object count does: a backup that omits them passes every other
+  // check and loses a founder's model, deck, investor list and conversation
+  // history, which live nowhere else.
+  assert.equal(out.json.seed.files, 4);
+  assert.equal(out.json.seed.workspaces, 2);
+  assert.equal(countFiles(join(out.json.set, 'seed')), 4);
+
+  const manifest = JSON.parse(readFileSync(join(out.json.set, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.seed.workspaces, 2);
+  assert.equal(manifest.source.seed, live.seedDir);
+});
+
+test('a deployment where nobody has started a raise backs up without complaint', () => {
+  const live = liveData({ objectCount: 1, raises: 0 });
+  const dest = mkdtempSync(join(tmpdir(), 'raiseroom-dest-'));
+
+  const out = run(BACKUP, [
+    '--database', live.databaseFile, '--objects', live.objectsDir,
+    '--seed', live.seedDir, '--dest', dest,
+  ]);
+
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.json.ok, true, 'a missing directory is not a failure');
+  assert.equal(out.json.seed.files, 0);
+  assert.match(out.json.seed.note, /does not exist yet/,
+    'said in the manifest rather than inferred from a zero');
+});
+
+test('a restore puts the raise workspaces back, file for file', () => {
+  const live = liveData({ objectCount: 2, raises: 2 });
+  const dest = mkdtempSync(join(tmpdir(), 'raiseroom-dest-'));
+  const target = mkdtempSync(join(tmpdir(), 'raiseroom-target-'));
+
+  const backed = run(BACKUP, [
+    '--database', live.databaseFile, '--objects', live.objectsDir,
+    '--seed', live.seedDir, '--dest', dest,
+  ]);
+  assert.equal(backed.code, 0, backed.stderr);
+
+  const out = run(RESTORE, ['--from', backed.json.set, '--data-dir', target, '--force']);
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.json.seed.files, 4);
+  assert.equal(countFiles(join(target, 'seed')), 4);
+
+  // And the bytes, not just the count. A workspace restored short of a file is
+  // a Seed skill refusing on a missing input rather than failing loudly.
+  assert.match(readFileSync(join(target, 'seed', 'org-0', 'model.json'), 'utf8'), /467400/);
+  assert.ok(existsSync(join(target, 'seed', 'org-1', 'outreach', 'maya.eml')));
+});
+
+test('a backup set taken before the raise workspaces existed still restores', () => {
+  // The upgrade path: a set from an older release has no `seed/` directory in
+  // it, and a restore that refused one would strand every deployment's last
+  // month of backups.
+  const live = liveData({ objectCount: 1, raises: 0 });
+  const dest = mkdtempSync(join(tmpdir(), 'raiseroom-dest-'));
+  const target = mkdtempSync(join(tmpdir(), 'raiseroom-target-'));
+
+  const backed = run(BACKUP, [
+    '--database', live.databaseFile, '--objects', live.objectsDir,
+    '--seed', live.seedDir, '--dest', dest,
+  ]);
+  rmSync(join(backed.json.set, 'seed'), { recursive: true, force: true });
+
+  const out = run(RESTORE, ['--from', backed.json.set, '--data-dir', target, '--force']);
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.json.seed.files, 0);
+  assert.ok(existsSync(join(target, 'seed')),
+    'an empty directory is easier to tell apart from one the restore forgot');
 });

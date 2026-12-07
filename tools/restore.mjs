@@ -51,6 +51,7 @@ const from = argFor('--from');
 const dataDir = argFor('--data-dir', '/data');
 const databaseFile = argFor('--database', join(dataDir, 'raiseroom.db'));
 const objectsDir = argFor('--objects', join(dataDir, 'objects'));
+const seedDir = argFor('--seed', join(dataDir, 'seed'));
 const force = has('--force');
 const dryRun = has('--dry-run');
 
@@ -69,6 +70,7 @@ if (!from) {
 const setDir = resolve(from);
 const sourceDb = join(setDir, 'raiseroom.db');
 const sourceObjects = join(setDir, 'objects');
+const sourceSeed = join(setDir, 'seed');
 
 if (!existsSync(sourceDb)) {
   stop(`${sourceDb} does not exist. If --from points at the backups root rather than at one `
@@ -113,6 +115,15 @@ const objectsInBackup = existsSync(sourceObjects)
     .filter((e) => e.isFile()).length
   : 0;
 
+// The raise workspaces. Absent from a set taken before they existed, and from
+// one taken on a deployment where nobody had started a raise — which is why
+// this is a count rather than a check, and why a set without them restores
+// without complaint.
+const seedInBackup = existsSync(sourceSeed)
+  ? readdirSync(sourceSeed, { withFileTypes: true, recursive: true })
+    .filter((e) => e.isFile()).length
+  : 0;
+
 if (dryRun) {
   stderr.write(`RaiseRoom — restore dry run\n\n`
     + `  from       ${setDir}\n`
@@ -122,11 +133,13 @@ if (dryRun) {
     + ` · ${counts.fact} facts`
     + ` · ${counts.document} documents · ${objectsInBackup} stored files\n`
     + `  would write ${databaseFile}\n`
-    + `              ${objectsDir}\n\n`
+    + `              ${objectsDir}\n`
+    + `              ${seedDir} · ${seedInBackup} raise-workspace files\n\n`
     + `Nothing was written. Drop --dry-run to restore.\n`);
   stdout.write(`${JSON.stringify({
     at: new Date().toISOString(), ok: true, dry_run: true, from: setDir, integrity, counts,
     objects: objectsInBackup,
+    seed: seedInBackup,
   })}\n`);
   exit(0);
 }
@@ -147,6 +160,7 @@ const moveAside = (path) => {
 
 moveAside(databaseFile);
 moveAside(objectsDir);
+moveAside(seedDir);
 
 mkdirSync(dirname(databaseFile), { recursive: true });
 copyFileSync(sourceDb, databaseFile);
@@ -157,6 +171,12 @@ if (objectsInBackup > 0) {
   // The application creates this on first write, but a directory that exists
   // and is empty is easier to tell apart from one the restore forgot.
   mkdirSync(objectsDir, { recursive: true });
+}
+
+if (seedInBackup > 0) {
+  cpSync(sourceSeed, seedDir, { recursive: true });
+} else {
+  mkdirSync(seedDir, { recursive: true });
 }
 
 // ── verify the destination, which is not the same as verifying the source ──
@@ -174,6 +194,10 @@ try {
 
 const restoredObjects = existsSync(objectsDir)
   ? readdirSync(objectsDir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).length
+  : 0;
+
+const restoredSeed = existsSync(seedDir)
+  ? readdirSync(seedDir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).length
   : 0;
 
 const alerts = [];
@@ -196,6 +220,14 @@ if (restoredObjects !== objectsInBackup) {
       + 'Documents whose bytes are missing will list but not open.',
   });
 }
+if (restoredSeed !== seedInBackup) {
+  alerts.push({
+    code: 'seed_file_count_differs',
+    says: `the backup holds ${seedInBackup} raise-workspace files and the restore has ${restoredSeed}. `
+      + 'A company whose workspace is short of files will find a Seed skill refusing on a missing '
+      + 'input rather than failing loudly.',
+  });
+}
 
 const ok = alerts.length === 0;
 stdout.write(`${JSON.stringify({
@@ -205,6 +237,7 @@ stdout.write(`${JSON.stringify({
   taken: manifest?.at ?? null,
   database: { file: databaseFile, integrity: restoredIntegrity, organisations: restoredOrgs },
   objects: { dir: objectsDir, files: restoredObjects },
+  seed: { dir: seedDir, files: restoredSeed },
   superseded,
   alerts,
 })}\n`);
@@ -216,6 +249,7 @@ if (ok) {
     + `  database   ${databaseFile} · integrity ${restoredIntegrity}`
     + ` · ${restoredOrgs} organisation${restoredOrgs === 1 ? '' : 's'}\n`
     + `  objects    ${objectsDir} · ${restoredObjects} files\n`
+    + `  seed       ${seedDir} · ${restoredSeed} files\n`
     + (superseded.length ? `  moved aside\n${superseded.map((p) => `             ${p}\n`).join('')}` : '')
     + `\nNow sign in. This command proves the data is readable; only signing in proves\n`
     + `the application is happy with what it found — which is the half of the drill\n`

@@ -36,11 +36,16 @@ function loadPlaywright() {
   throw new Error('playwright-core is not available.');
 }
 
+// Three widths, because the layout has two states and a seam between them.
+// The rail is a sidebar at 48rem and above and a scrolling strip of tabs below
+// it, so 768 is photographed deliberately: it is an iPad upright, it is exactly
+// the breakpoint, and a rule that moves a pixel late shows up here first.
 const WIDTHS = [
   ['wide', 1280, 900],
-  // The rail collapses below 60rem. A narrow shot is where a twelve-item index
-  // and a wide table disagree, and it is the shot nobody takes.
-  ['narrow', 420, 900],
+  ['tablet', 768, 1024],
+  // Where a thirteen-item index and a wide data table disagree, and the shot
+  // nobody takes.
+  ['phone', 390, 844],
 ];
 
 const outDir = resolve(process.argv[2] ?? 'out/web');

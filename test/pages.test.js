@@ -714,7 +714,13 @@ test('with no payment provider the plans are listed and nothing can be bought', 
   try {
     const html = await (await get(app, `/org/${app.org.id}/plan`)).text();
 
-    assert.match(html, /No payment provider is configured/);
+    // No checkout, and a real route to the same place rather than a dead end:
+    // the owner's decision is to launch without a provider and take upgrades by
+    // hand, so the page has to say so and say where. A stub checkout is the
+    // thing being refused here, not the sentence.
+    assert.match(html, /no checkout button/i);
+    assert.match(html, /support@raiseroom\.app/,
+      'the page refuses an upgrade without saying how to get one');
     // A plan's purpose line, which only the catalogue renders — "RaiseRoom"
     // alone would match the wordmark in the header of every page.
     assert.match(html, /Accelerators, funds and banks/,

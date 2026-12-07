@@ -176,6 +176,23 @@ export const CAPABILITIES = Object.freeze({
     label: 'Starting checkout',
     why: 'How many people reach the payment page',
   }),
+  SEED_SKILL_RUN: Object.freeze({
+    label: 'Running one of the eleven Seed skills',
+    why: 'Which of the eleven are used and which are not, and how long the two that read from a '
+       + 'public feed actually take — a skill nobody runs is a page worth removing',
+    timed: true,
+  }),
+  SEED_OUTREACH_APPROVED: Object.freeze({
+    label: 'Approving a batch of investor emails',
+    why: 'How often outreach is approved rather than drafted and abandoned. Counted because it is '
+       + 'the one place the product leads to a message reaching a stranger, so its volume should '
+       + 'be visible to whoever operates the service rather than only in each company’s audit log',
+  }),
+  SEED_FACTS_IMPORTED: Object.freeze({
+    label: 'Bringing a figure from the Seed workspace into the fact store',
+    why: 'Whether the two halves of the product are actually used together, or whether the raise '
+       + 'workspace is a separate thing people keep separately',
+  }),
 });
 
 /** Stable order for anything that lists the catalogue. */

@@ -78,7 +78,11 @@ export const SECTIONS = Object.freeze([
   { key: 'sharing', n: '09', label: 'Sharing', href: '/org/:org/sharing' },
   { key: 'advisor', n: '10', label: 'Advisor', href: '/org/:org/advisor' },
   { key: 'valuation', n: '11', label: 'Valuation', href: '/org/:org/valuation' },
-  { key: 'settings', n: '12', label: 'Settings', href: '/org/:org/settings' },
+  // The eleven Seed skills, as one entry. Before Settings, which stays last
+  // because that is where a returning user looks for it, and after Valuation
+  // because that is where a raise goes next.
+  { key: 'raise', n: '12', label: 'Raise', href: '/org/:org/raise' },
+  { key: 'settings', n: '13', label: 'Settings', href: '/org/:org/settings' },
 ]);
 
 export function layout({

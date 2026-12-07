@@ -66,9 +66,34 @@ const DEFAULT_MAX_TOKENS = 2048;
  * citation fails that validator, which is the correct outcome, but telling it
  * the four up front wastes fewer turns.
  */
+/**
+ * The citation vocabulary, as `src/domain/advisor.js` validates it: a reference
+ * is `kind:id`, and a kind outside this list is treated as fabricated.
+ */
+const CITE_KINDS = ['fact', 'knowledge', 'criterion', 'figure', 'gap'];
+
+/**
+ * Label a passage with something the validator will actually accept.
+ *
+ * `resolveCites` splits a reference on its first colon and requires the part in
+ * front to be one of the kinds above. The corpus in `src/knowledge/corpus.js`
+ * stores bare ids — `K-1.1-captable` — so a passage labelled with one taught the
+ * model to cite `K-1.1-captable`, which came back as "cites K-1.1-captable,
+ * which was not in the context for this answer". Every answer the advisor
+ * produced failed validation that way until 30 October 2026, and the page said
+ * the answer could not be verified, which is exactly what it says when a model
+ * genuinely makes something up. The two failures were indistinguishable from
+ * the outside, and only one of them was real.
+ */
+const citeRef = (value) => {
+  const ref = String(value);
+  const kind = ref.split(':')[0];
+  return ref.includes(':') && CITE_KINDS.includes(kind) ? ref : `knowledge:${ref}`;
+};
+
 export function buildPrompt({ question, passages = [] }) {
   const corpus = passages.map((p, i) => {
-    const id = p?.id ?? p?.record_id ?? `knowledge:${i}`;
+    const id = citeRef(p?.id ?? p?.record_id ?? `knowledge:${i}`);
     const body = String(p?.text ?? p?.body ?? '');
     return `[${id}]\n${body}`;
   }).join('\n\n');
@@ -82,9 +107,10 @@ export function buildPrompt({ question, passages = [] }) {
     'Rules, each of which is checked after you answer:',
     '1. Every claim cites at least one passage. There is no general-knowledge',
     '   exemption and no claim obvious enough to be exempt.',
-    '2. Every citation is an id that appears in the passages. An id you did not',
-    '   receive is a fabricated citation, which is worse than an uncited claim',
-    '   because it looks as though it was checked.',
+    '2. Every citation is an id that appears in the passages, copied exactly as',
+    '   it is written in its square brackets, including the part before the',
+    '   colon. An id you did not receive is a fabricated citation, which is',
+    '   worse than an uncited claim because it looks as though it was checked.',
     '3. Every numeral you write appears in a passage you cite. Not an estimate,',
     '   not a rounded recollection, not an illustrative figure.',
     '4. You never value a company, predict an outcome, issue a readiness',
@@ -190,7 +216,18 @@ export function anthropicAdvisor({
       // Accept either rather than depending on which spelling the call site
       // used, because getting it wrong means sending an empty corpus and
       // producing a confident answer from nothing.
+      //
+      // `records` is first because it is what the only real caller actually
+      // sends: `buildContext` in `src/api/advisor.js` returns the retrieved
+      // corpus under that name, and `validateDraft` checks citations against
+      // the same field, so it is the canonical spelling rather than one more
+      // guess. Until 30 October 2026 it was missing from this chain, so every
+      // question reached the model with an empty corpus and came back refused
+      // with "no passages were supplied" — which read as the architecture
+      // working correctly, because a refusal is a successful turn here. It was
+      // the retrieval never arriving.
       const material = passages
+        ?? context?.records
         ?? context?.knowledge
         ?? context?.passages
         ?? (Array.isArray(context) ? context : []);

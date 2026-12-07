@@ -38,6 +38,20 @@
  * Reverse the order and the gap inverts into the one failure that matters: a
  * row pointing at bytes the backup does not contain.
  *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * THE THIRD HALF, WHICH REFERENCES NOTHING AND IS THEREFORE EASY
+ *
+ * `/data/seed` holds the raise workspaces — one directory per organisation, of
+ * the files the eleven Seed skills read and write. Unlike the objects, no
+ * database row points into it: the workspace is its own record, and the
+ * application finds a company's workspace by its organisation id rather than by
+ * looking anything up. So there is no ordering argument to make here, and it is
+ * copied last simply because it is the half whose loss is least bad.
+ *
+ * It is still a half worth having. A founder's model, plan, deck, investor list
+ * and conversation history live nowhere else, and a nightly backup that quietly
+ * omitted them would be discovered on the one day it mattered.
+ *
  * ────────────────────────────────────────────────────────────────────────────
  * WHAT THIS DOES NOT DO, AND MUST NOT BE ASSUMED TO DO
  *
@@ -67,6 +81,7 @@ const argFor = (flag, fallback = null) => {
 const dataDir = argFor('--data-dir', '/data');
 const databaseFile = argFor('--database', join(dataDir, 'raiseroom.db'));
 const objectsDir = argFor('--objects', join(dataDir, 'objects'));
+const seedDir = argFor('--seed', join(dataDir, 'seed'));
 const dest = resolve(argFor('--dest', join(dataDir, 'backups')));
 const retainDays = Number(argFor('--retain-days', '35'));
 
@@ -91,6 +106,7 @@ const fail = (code, says) => alerts.push({ code, says });
 
 let database = null;
 let objects = null;
+let seed = null;
 
 try {
   if (!existsSync(databaseFile)) {
@@ -143,11 +159,32 @@ try {
       objects = { files: counted.files, bytes: counted.total };
     }
 
+    // ── half three: the raise workspaces ─────────────────────────────
+    if (!existsSync(seedDir)) {
+      // Not a failure, and the common case: a deployment where nobody has
+      // started a raise has no directory and loses nothing by not having one
+      // backed up. Said in the manifest rather than inferred from a zero.
+      seed = { files: 0, bytes: 0, workspaces: 0, note: `${seedDir} does not exist yet` };
+    } else {
+      cpSync(seedDir, join(setDir, 'seed'), { recursive: true });
+      const counted = measure(join(setDir, 'seed'));
+      seed = {
+        files: counted.files,
+        bytes: counted.total,
+        // One directory per organisation, so this is the number of companies
+        // with a raise workspace — which is the figure an operator reading a
+        // manifest actually wants.
+        workspaces: readdirSync(join(setDir, 'seed'), { withFileTypes: true })
+          .filter((e) => e.isDirectory()).length,
+      };
+    }
+
     writeFileSync(join(setDir, 'manifest.json'), `${JSON.stringify({
       at: new Date().toISOString(),
-      source: { database: databaseFile, objects: objectsDir },
+      source: { database: databaseFile, objects: objectsDir, seed: seedDir },
       database,
       objects,
+      seed,
       encrypted: false,
       restore_with: 'node tools/restore.mjs --from <this directory> --data-dir <target>',
     }, null, 2)}\n`);
@@ -193,6 +230,7 @@ stdout.write(`${JSON.stringify({
   set: ok ? setDir : null,
   database,
   objects,
+  seed,
   retain_days: retainDays,
   pruned,
   encrypted: false,
@@ -204,6 +242,8 @@ if (ok) {
     + `  database  ${(database.bytes / 1e6).toFixed(1)} MB · integrity ${database.integrity}`
     + ` · ${database.organisations} organisation${database.organisations === 1 ? '' : 's'}\n`
     + `  objects   ${objects.files} files · ${(objects.bytes / 1e6).toFixed(1)} MB\n`
+    + `  seed      ${seed.files} files · ${(seed.bytes / 1e6).toFixed(1)} MB`
+    + ` · ${seed.workspaces} raise workspace${seed.workspaces === 1 ? '' : 's'}\n`
     + `  at        ${setDir}\n`
     + (pruned.length ? `  pruned    ${pruned.length} set(s) over ${retainDays} days old\n` : '')
     + '\nNot a backup until it leaves this machine. Ship it, encrypted.\n');

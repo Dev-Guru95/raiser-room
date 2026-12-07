@@ -121,11 +121,18 @@ export const advancedRoutes = [
               ? 'A refusal is a successful turn. An answer assembled from what a model happens to '
                 + 'remember is the failure this product exists to prevent.'
               : null,
-            // `ask` always writes an answer row, refused or not, and
-            // `answer_text` always carries the text. There is no other field to
-            // fall back to, and a fallback chain here would render a wrong
-            // guess rather than failing where it could be seen.
-            body: `<p>${h(message.answer_text)}</p>`
+            // `ask` always writes an answer row, refused or not, and the text
+            // always comes back as `answer` — the column is `answer_text` and
+            // `present()` in `src/api/advisor.js` renames it. This read
+            // `message.answer_text` until 30 October 2026 and therefore
+            // rendered an empty paragraph for every question ever asked,
+            // answered and refused alike. Nothing failed: `h(undefined)` is the
+            // empty string, the page was well formed, and the bug was invisible
+            // until the first real provider was wired and somebody looked at
+            // the page expecting prose. There is no other field to fall back to,
+            // and a fallback chain here would render a wrong guess rather than
+            // failing where it could be seen.
+            body: `<p>${h(message.answer)}</p>`
                 + (message.citations?.length
                   ? `<p class="note">${message.citations.length} citation${message.citations.length === 1 ? '' : 's'}, listed in the answer above.</p>`
                   : ''),

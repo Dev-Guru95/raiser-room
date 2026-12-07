@@ -34,6 +34,7 @@ import { dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { startServer } from './server.js';
 import { localStorageDriver } from '../storage/local.js';
+import { seedWorkspaces } from '../seedkit/workspace.js';
 import { seedDemonstration, describeDemonstration } from './demo.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +62,14 @@ export function configure(env = process.env) {
 
   const storageDir = need('STORAGE_DIR', () => resolve('var/objects'),
     'Without it there is nowhere to keep uploaded or generated documents.');
+
+  // Not `need`. The other three are fatal in production because without them
+  // the product silently loses work; without this one, one section of the
+  // product says it is unavailable and the other twelve are untouched. A
+  // deployment that has no interest in the raise workspace should not be made
+  // to configure a directory for it, so this defaults everywhere and warns
+  // nowhere.
+  const seedDir = env.SEED_DIR || resolve('var/seed');
 
   if (production && storageSecret && storageSecret.length < 32) {
     problems.push('STORAGE_SECRET is shorter than 32 characters. Generate one with '
@@ -103,6 +112,7 @@ export function configure(env = process.env) {
     storageOrigin: env.STORAGE_ORIGIN ?? null,
     databaseFile,
     storageDir,
+    seedDir,
     storageSecret,
     baseUrl: env.BASE_URL ?? '',
     // Undefined rather than a default, so `src/web/legal.js` owns the default in
@@ -126,6 +136,12 @@ export function boot({
   // their account rather than a feature, so the reset page names the state
   // instead of accepting a request it cannot act on — see `src/web/mail.js`.
   emailer = null,
+  // The Seed runner. Unlike the other four this one is not a vendor — it is a
+  // Python interpreter on this host, and `server.mjs` decides whether there is
+  // one by asking. Null here means the eleven skills cannot be run from the
+  // web pages; the skills themselves are still in `.claude/skills` and still
+  // work in Claude Code, which is where most of their use will be.
+  seedkit = null,
 } = {}) {
   const config = configure(env);
 
@@ -144,6 +160,11 @@ export function boot({
     baseUrl: config.baseUrl,
   });
 
+  // Always constructed, even with no runner: a deployment that ran the skills
+  // yesterday and lost its Python today should still be able to read, download
+  // and edit everything in the workspace.
+  const workspaces = seedWorkspaces({ root: config.seedDir });
+
   let demonstration = null;
 
   const started = startServer({
@@ -159,6 +180,8 @@ export function boot({
     translator,
     payments,
     emailer,
+    seedkit,
+    seedWorkspaces: workspaces,
     baseUrl: config.baseUrl,
     legalDir: config.legalDir,
     // Seeded before the socket is listening. A reviewer who reaches the sign-in
@@ -181,17 +204,30 @@ export function boot({
       log.log(`RaiseRoom listening on ${origin}`);
       log.log(`  database  ${config.databaseFile}`);
       log.log(`  objects   ${storage.root}`);
+      // The interpreter and its version rather than the runner's own id: the id
+      // is already on every `seed.run` audit row, and the question an operator
+      // has at boot is which Python this box found, if any.
+      log.log(`  seed      ${workspaces.root}${seedkit
+        ? ` — ${seedkit.interpreter ?? 'runner'} ${seedkit.pythonVersion ?? ''}`.trimEnd()
+        : ''}`);
       if (!config.production) log.log('  mode      development — the session cookie is not marked Secure');
 
-      // Named rather than left to be discovered. These three are external
-      // systems and this build has no production implementation of any of them —
-      // only the stubs the tests use, which are deliberately not wired in
-      // here, for the reasons in advisor.js, translator.js and payments.js.
-      // A reviewer should know which capabilities they are not seeing before
-      // they go looking for them.
+      // Named rather than left to be discovered. A reviewer should know which
+      // capabilities they are not seeing before they go looking for them.
+      //
+      // The first four are external systems this build has no production
+      // implementation of — only the stubs the tests use, deliberately not
+      // wired in here, for the reasons in advisor.js, translator.js and
+      // payments.js. The fifth is different in kind: the Seed runner is not a
+      // vendor and has nothing to configure, so it is absent only when the
+      // host has no Python. Reported in the same list because the consequence
+      // is the same — one section of the product says so and the rest does not
+      // notice.
       const missing = [
         !advisor && 'advisor', !translator && 'translator', !payments && 'payments',
         !emailer && 'email (so there is no password reset and invites are links you copy)',
+        !seedkit && 'the Seed runner (no Python on this host, so the eleven raise skills cannot be '
+          + 'run from the web pages; the workspace is still readable)',
       ].filter(Boolean);
       if (missing.length) {
         log.log(`  not wired ${missing.join(', ')} — each page says so in a sentence, `
@@ -202,7 +238,7 @@ export function boot({
     },
   });
 
-  return { ...started, config, storage, demonstration };
+  return { ...started, config, storage, seedWorkspaces: workspaces, demonstration };
 }
 
 // Run only when executed directly, so importing this file in a test starts

@@ -24,7 +24,7 @@ import * as exporter from '../../api/export.js';
 import * as usage from '../../api/usage.js';
 import * as svc from '../../api/service.js';
 import { ROLES } from '../../domain/access.js';
-import { providerFor, providerConfigured, NO_PROVIDER } from '../payments.js';
+import { providerFor, providerConfigured, NO_PROVIDER, BILLING_CONTACT } from '../payments.js';
 import { shell, attempt, can } from './shell.js';
 import {
   page, section, record, table, form, field, select, emptyState, banner, h, action, csrfField, figure, pill, ref,
@@ -178,8 +178,9 @@ export const planRoutes = [
                     label: 'Manage or cancel', tone: 'quiet',
                     confirm: `/org/${s.org.id}/plan/portal`, csrf: s.csrf,
                   })
-                  : `<p class="note">No payment provider is configured on this deployment, so there `
-                    + `is no portal to open. Nothing above changes.</p>`)
+                  : `<p class="note">There is no self-service portal yet, so cancelling is arranged `
+                    + `by hand: email ${h(BILLING_CONTACT)} and it stops at the end of the period `
+                    + `you have already paid for. Nothing above changes.</p>`)
                 + '<p class="note">Cancelling stops the next renewal, and takes effect at the end '
                 + 'of the period you have already paid for.</p>',
             })

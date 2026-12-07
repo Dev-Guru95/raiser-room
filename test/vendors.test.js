@@ -1,9 +1,10 @@
 /**
- * The three vendor adapters.
+ * The four vendor adapters.
  *
  * None of these is tested against a vendor. They are tested against the
- * contracts in `src/billing/interface.js`, `src/advisor/interface.js` and
- * `src/translate/interface.js`, with the HTTP call injected — which is the only
+ * contracts in `src/billing/interface.js`, `src/advisor/interface.js`,
+ * `src/translate/interface.js` and `src/email/interface.js`, with the HTTP call
+ * injected — which is the only
  * honest thing a test suite can do about a third party, and is also the part
  * that actually goes wrong: the shape of the request, the signature scheme, the
  * mapping, and what is NOT sent.
@@ -24,6 +25,8 @@ import { assertProvider } from '../src/billing/interface.js';
 import { assertAdvisor } from '../src/advisor/interface.js';
 import { whopProvider, KEY_DERIVATIONS, TIMESTAMP_TOLERANCE_SECONDS } from '../src/billing/whop.js';
 import { anthropicAdvisor, anthropicTranslator, buildPrompt } from '../src/advisor/anthropic.js';
+import { assertEmailer } from '../src/email/interface.js';
+import { postmarkEmailer } from '../src/email/postmark.js';
 
 const SECRET = 'ws_FAKEsecretFORtestsONLY';
 const KEY = 'test-api-key';
@@ -372,4 +375,107 @@ test('the translator is told to carry every marker and write no number', async (
   assert.match(sent.system, /never write a number of your own/i);
   // The text it was given is masked already — no figure was ever in it.
   assert.ok(!/\d/.test('The figure is ⟦0⟧.'.replace(/⟦\d+⟧/g, '')));
+});
+
+// ───────────────────────────────────────────────────────────── the email seam ──
+
+const TOKEN = 'test-server-token';
+const FROM = 'support@raiseroom.app';
+const emailerWith = (over = {}) => postmarkEmailer({ serverToken: TOKEN, from: FROM, ...over });
+
+/** One accepted message, shaped the way the provider shapes one. */
+const accepted = (id = 'b7bf4a4f-0000-0000-0000-2a1f7f9f0001') => ({
+  body: { To: 'a@b.com', SubmittedAt: '2026-10-20T10:00:00Z', MessageID: id, ErrorCode: 0, Message: 'OK' },
+});
+
+/** One refusal, as the provider sends one: HTTP 422 with a numeric code. */
+const refused = (ErrorCode, Message) => ({ ok: false, status: 422, body: { ErrorCode, Message } });
+
+test('the emailer satisfies the contract, and half a configuration is refused', () => {
+  assert.ok(assertEmailer(emailerWith()));
+  assert.throws(() => postmarkEmailer({ from: FROM }), (e) => e.code === 'no_server_token');
+  assert.throws(() => postmarkEmailer({ serverToken: TOKEN }), (e) => e.code === 'no_sender');
+});
+
+test('the token travels in a header, never in the URL, and the stream is transactional', async () => {
+  const fetchImpl = recordingFetch(accepted());
+  const { id } = await emailerWith({ fetchImpl }).send({
+    to: 'founder@example.com', subject: 'Reset your RaiseRoom password', text: 'A link.', tag: 'password-reset',
+  });
+
+  const [call] = fetchImpl.calls;
+  assert.ok(!call.url.includes(TOKEN), 'the token was put in the URL');
+  assert.equal(call.options.headers['X-Postmark-Server-Token'], TOKEN);
+  assert.match(call.url, /\/email$/);
+
+  const sent = JSON.parse(call.options.body);
+  assert.equal(sent.From, FROM);
+  assert.equal(sent.To, 'founder@example.com');
+  assert.equal(sent.TextBody, 'A link.');
+  assert.equal(sent.Tag, 'password-reset');
+  // A reset sent down a broadcast stream arrives with an unsubscribe footer and
+  // shares a reputation with mail nobody has to read.
+  assert.equal(sent.MessageStream, 'outbound');
+  assert.ok(!('HtmlBody' in sent), 'an absent html body was sent as a field anyway');
+  assert.equal(id, 'b7bf4a4f-0000-0000-0000-2a1f7f9f0001');
+});
+
+test('a malformed message is refused before the provider is reached', async () => {
+  // The same guarantee `src/email/fake.js` gives. An adapter that is lenient
+  // about the shape is an adapter the catalogue's rules stop applying to.
+  const fetchImpl = recordingFetch(accepted());
+  const emailer = emailerWith({ fetchImpl });
+
+  await assert.rejects(() => emailer.send({ to: 'founder@example.com', subject: 'Hello', text: '' }),
+    (e) => e.code === 'invalid_body');
+  await assert.rejects(() => emailer.send({ to: 'founder@example.com', subject: 'a\nBcc: x@y.z', text: 'b' }),
+    (e) => e.code === 'header_injection');
+  assert.equal(fetchImpl.calls.length, 0, 'a malformed message was sent to the provider');
+});
+
+test('an inactive recipient is undeliverable, and says so with the status of one', async () => {
+  const fetchImpl = recordingFetch(refused(406, 'You tried to send to a recipient that has been marked inactive.'));
+  await assert.rejects(
+    () => emailerWith({ fetchImpl }).send({ to: 'bounced@example.com', subject: 's', text: 't' }),
+    (e) => e.code === 'undeliverable' && e.status === 400);
+});
+
+test('an unverified sender is reported as a sender problem, not as a bad address', async () => {
+  // The first failure a new account hits, and the one a wrong error code sends
+  // somebody looking in the wrong place: nothing sends until the signature is
+  // confirmed and the domain's records are published.
+  const fetchImpl = recordingFetch(refused(300, "Sender signature not found for From address 'support@raiseroom.app'."));
+  await assert.rejects(
+    () => emailerWith({ fetchImpl }).send({ to: 'founder@example.com', subject: 's', text: 't' }),
+    (e) => e.code === 'sender_unverified' && /support@raiseroom\.app/.test(e.message));
+});
+
+test('a rejected token is named as a token, because the fix is a rotation', async () => {
+  const fetchImpl = recordingFetch({ ok: false, status: 401, body: { ErrorCode: 10, Message: 'Bad or missing API token.' } });
+  await assert.rejects(
+    () => emailerWith({ fetchImpl }).send({ to: 'founder@example.com', subject: 's', text: 't' }),
+    (e) => e.code === 'provider_unauthenticated');
+});
+
+test('an unmapped refusal carries the provider own sentence rather than a guess', async () => {
+  // The numeric table is not fully confirmed, so anything unrecognised falls
+  // through with what the provider actually said.
+  const fetchImpl = recordingFetch(refused(1234, 'Something this adapter has never seen.'));
+  await assert.rejects(
+    () => emailerWith({ fetchImpl }).send({ to: 'founder@example.com', subject: 's', text: 't' }),
+    (e) => e.code === 'provider_refused' && /never seen/.test(e.message));
+});
+
+test('a provider that cannot be reached is an outage, which the reset form swallows', async () => {
+  const fetchImpl = recordingFetch(() => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }); });
+  await assert.rejects(
+    () => emailerWith({ fetchImpl }).send({ to: 'founder@example.com', subject: 's', text: 't' }),
+    (e) => e.code === 'provider_unavailable' && /ENOTFOUND/.test(e.message));
+});
+
+test('an acceptance with no id is not an acceptance, because the stored answer names a sender', async () => {
+  const fetchImpl = recordingFetch({ body: { ErrorCode: 0, Message: 'OK' } });
+  await assert.rejects(
+    () => emailerWith({ fetchImpl }).send({ to: 'founder@example.com', subject: 's', text: 't' }),
+    (e) => e.code === 'provider_unparseable');
 });

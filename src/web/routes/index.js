@@ -17,6 +17,7 @@ import { languageRoutes } from './language.js';
 import { planRoutes } from './plan.js';
 import { documentRoutes } from './documents.js';
 import { advancedRoutes } from './advanced.js';
+import { seedkitRoutes } from './seedkit.js';
 import { legalRoutes } from './legal.js';
 import { webhookRoutes } from './webhooks.js';
 
@@ -63,6 +64,14 @@ export const ROUTES = [
   // `outputRoutes`; the compiled patterns differ in segment count so neither
   // can match the other's path.
   ...documentRoutes,
+
+  // `/org/:org/raise` and the eleven Seed skills under it. After
+  // `documentRoutes` because nothing above reaches for `/org/:org/:anything` —
+  // every route in this table has a literal third segment — so these cannot be
+  // shadowed and shadow nothing. Kept here rather than earlier for the reason
+  // the list is ordered at all: a reader meeting them last has already met the
+  // twelve sections they sit beside in the rail.
+  ...seedkitRoutes,
 
   ...advancedRoutes,
 ];

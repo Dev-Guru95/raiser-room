@@ -371,7 +371,12 @@ test('a day is read from a timestamp and nothing finer is kept', () => {
 test('the disclosure says which capabilities are timed', () => {
   const timed = disclosure().filter((d) => d.timed).map((d) => d.key);
   assert.deepEqual(timed.sort(),
-    ['ADVISOR_ASKED', 'ARTIFACT_GENERATED', 'EXTRACTION_RUN', 'TRANSLATION_WRITTEN']);
+    // Sorted, so this list is the catalogue's own content rather than its
+    // order. `SEED_SKILL_RUN` is timed because two of the eleven Seed skills
+    // read from a public feed, and how long those actually take is the one
+    // thing about them worth measuring.
+    ['ADVISOR_ASKED', 'ARTIFACT_GENERATED', 'EXTRACTION_RUN', 'SEED_SKILL_RUN',
+      'TRANSLATION_WRITTEN']);
 });
 
 test('a mean duration ignores refusals, which are decided in a millisecond', () => {

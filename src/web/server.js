@@ -86,6 +86,13 @@ export function createApp({
   // connect-src note in security.js. Empty for the local driver, which is also
   // what the tests run under, so the policy they assert is the narrow one.
   storageOrigin = null,
+  // The fifth socket, and the newest: the runner that executes one of the
+  // eleven vendored Seed tools, and the directory their workspaces live under.
+  // Both null in every test and in any deployment without Python, where the
+  // pages under /org/:org/raise say so in a sentence and nothing else changes.
+  // See src/seedkit/interface.js.
+  seedkit = null,
+  seedWorkspaces = null,
 } = {}) {
   const routes = ROUTES.map((r) => ({ ...r, pattern: compile(r.path) }));
 
@@ -120,6 +127,7 @@ export function createApp({
 
       const ctx = {
         db, now, auth: null, storage, advisor, translator, payments, emailer, baseUrl,
+        seedkit, seedWorkspaces,
         ...(legalDir === undefined ? {} : { legalDir }),
       };
       const resolved = resolveSession(ctx, readCookie(req.headers.cookie, SESSION_COOKIE));
@@ -534,6 +542,8 @@ export function startServer({
   legalDir = process.env.LEGAL_DIR,
   trustProxy = process.env.TRUST_PROXY === '1',
   storageOrigin = process.env.STORAGE_ORIGIN ?? null,
+  seedkit = null,
+  seedWorkspaces = null,
   seed = null,
   onListen = null,
 } = {}) {
@@ -542,7 +552,7 @@ export function startServer({
 
   const app = createApp({
     db, secure, storage, advisor, translator, payments, emailer, baseUrl, legalDir,
-    trustProxy, storageOrigin,
+    trustProxy, storageOrigin, seedkit, seedWorkspaces,
   });
   const server = createServer((req, res) => { app(req, res); });
 
